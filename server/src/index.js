@@ -15,7 +15,7 @@ import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 const app = express();
 
-const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173',"https://dispersal-denture-quill.ngrok-free.dev")
   .split(',')
   .map((item) => item.trim())
   .filter(Boolean);
