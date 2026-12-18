@@ -50,7 +50,7 @@ export async function createBooking(req, res, next) {
       return res.status(404).json({ message: 'Selected hotel does not exist' });
     }
 
-    const roomType = hotel.roomTypes.id(roomTypeId);
+    const roomType = hotel.roomTypes.find((r) => String(r._id) === String(roomTypeId));
     if (!roomType) {
       return res.status(404).json({ message: 'Selected room type does not exist' });
     }
@@ -96,10 +96,7 @@ export async function createBooking(req, res, next) {
       });
     });
 
-    const populated = await Booking.findById(booking._id)
-      .populate('hotel', 'name city address imageUrl offer taxRate roomTypes')
-      .lean();
-
+    const populated = await Booking.findByIdPopulatedForGuest(booking._id);
     return res.status(201).json({ booking: populated });
   } catch (error) {
     next(error);
@@ -110,15 +107,9 @@ export async function getMyBookings(req, res, next) {
   try {
     await syncCompletedBookings({ user: req.user._id });
 
-    const bookings = await Booking.find({ user: req.user._id })
-      .populate('hotel', 'name city address imageUrl offer taxRate roomTypes')
-      .sort({ createdAt: -1 })
-      .lean();
-
+    const bookings = await Booking.findByUserPopulated(req.user._id);
     const bookingIds = bookings.map((item) => item._id);
-    const existingReviews = await Review.find({ booking: { $in: bookingIds } })
-      .select('booking rating title comment createdAt')
-      .lean();
+    const existingReviews = await Review.findByBookingIds(bookingIds);
     const reviewByBookingId = new Map(existingReviews.map((r) => [String(r.booking), r]));
 
     const enriched = bookings.map((booking) => ({
@@ -134,9 +125,9 @@ export async function getMyBookings(req, res, next) {
 
 export async function updateBooking(req, res, next) {
   try {
-    const existingBooking = await Booking.findOne({
-      _id: req.params.id,
-      user: req.user._id
+    const existingBooking = await Booking.findOneByUser({
+      id: req.params.id,
+      userId: req.user._id
     });
 
     if (!existingBooking) {
@@ -155,7 +146,7 @@ export async function updateBooking(req, res, next) {
     }
 
     const nextRoomTypeId = req.body.roomTypeId || existingBooking.roomTypeId;
-    const roomType = hotel.roomTypes.id(nextRoomTypeId);
+    const roomType = hotel.roomTypes.find((r) => String(r._id) === String(nextRoomTypeId));
     if (!roomType) {
       return res.status(404).json({ message: 'Selected room type does not exist' });
     }
@@ -213,25 +204,22 @@ export async function updateBooking(req, res, next) {
 
       const pricing = calculateBookingPricing(roomType, hotel, nights);
 
-      existingBooking.roomTypeId = roomType._id;
-      existingBooking.roomTypeName = roomType.name;
-      existingBooking.checkIn = nextCheckIn;
-      existingBooking.checkOut = nextCheckOut;
-      existingBooking.nights = nights;
-      existingBooking.guests = nextGuests;
-      if (req.body.specialRequests !== undefined) {
-        existingBooking.specialRequests = String(req.body.specialRequests).trim();
-      }
-      existingBooking.pricing = pricing;
-
-      await existingBooking.save();
-      return existingBooking;
+      return Booking.updateDetails(existingBooking._id, {
+        roomTypeId: roomType._id,
+        roomTypeName: roomType.name,
+        checkIn: nextCheckIn,
+        checkOut: nextCheckOut,
+        nights,
+        guests: nextGuests,
+        specialRequests:
+          req.body.specialRequests !== undefined
+            ? String(req.body.specialRequests).trim()
+            : existingBooking.specialRequests,
+        pricing
+      });
     });
 
-    const populated = await Booking.findById(updated._id)
-      .populate('hotel', 'name city address imageUrl offer taxRate roomTypes')
-      .lean();
-
+    const populated = await Booking.findByIdPopulatedForGuest(updated._id);
     return res.json({ booking: populated });
   } catch (error) {
     next(error);
@@ -240,9 +228,9 @@ export async function updateBooking(req, res, next) {
 
 export async function cancelBooking(req, res, next) {
   try {
-    const booking = await Booking.findOne({
-      _id: req.params.id,
-      user: req.user._id
+    const booking = await Booking.findOneByUser({
+      id: req.params.id,
+      userId: req.user._id
     });
 
     if (!booking) {
@@ -257,14 +245,8 @@ export async function cancelBooking(req, res, next) {
       return res.status(400).json({ message: 'Completed bookings cannot be cancelled' });
     }
 
-    booking.status = 'cancelled';
-    booking.cancelledAt = new Date();
-    await booking.save();
-
-    const populated = await Booking.findById(booking._id)
-      .populate('hotel', 'name city address imageUrl offer taxRate roomTypes')
-      .lean();
-
+    await Booking.updateStatus(booking._id, 'cancelled', new Date());
+    const populated = await Booking.findByIdPopulatedForGuest(booking._id);
     return res.json({ booking: populated });
   } catch (error) {
     next(error);

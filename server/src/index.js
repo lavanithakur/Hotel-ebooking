@@ -5,7 +5,6 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import cors from 'cors';
 import { connectDB } from './config/db.js';
-import Review from './models/Review.js';
 import authRoutes from './routes/authRoutes.js';
 import hotelRoutes from './routes/hotelRoutes.js';
 import bookingRoutes from './routes/bookingRoutes.js';
@@ -63,13 +62,8 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'stayease-api' });
 });
 
-let indexesSynced = false;
 async function ensureDatabaseReady() {
   await connectDB();
-  if (!indexesSynced) {
-    await Review.syncIndexes();
-    indexesSynced = true;
-  }
 }
 
 app.use('/api', async (_req, _res, next) => {

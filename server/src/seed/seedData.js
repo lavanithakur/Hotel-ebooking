@@ -1,5 +1,4 @@
 import 'dotenv/config';
-import mongoose from 'mongoose';
 import { connectDB } from '../config/db.js';
 import User from '../models/User.js';
 import Hotel from '../models/Hotel.js';
@@ -566,16 +565,12 @@ const HOTELS_SEED = [
 export async function runSeed() {
   await connectDB();
 
-  await Promise.all([
-    Review.deleteMany({}),
-    Booking.deleteMany({}),
-    Hotel.deleteMany({}),
-    User.deleteMany({})
-  ]);
+  await Review.deleteAll();
+  await Booking.deleteAll();
+  await Hotel.deleteAll();
+  await User.deleteAll();
 
-  await Review.syncIndexes();
-
-  const [adminUser, guestClaire, guestDavid, guestAarav] = await User.create([
+  const [adminUser, guestClaire, guestDavid, guestAarav] = await User.insertMany([
     {
       name: 'Hannah Lindqvist',
       email: 'admin@stayease.com',
@@ -864,19 +859,11 @@ export async function runSeed() {
 
   await Review.insertMany(reviewsToInsert);
 
-  const reviewStats = await Review.aggregate([
-    {
-      $group: {
-        _id: '$hotel',
-        avgRating: { $avg: '$rating' },
-        count: { $sum: 1 }
-      }
-    }
-  ]);
+  const reviewStats = await Review.getStatsForAllHotels();
 
   for (const stat of reviewStats) {
-    await Hotel.findByIdAndUpdate(stat._id, {
-      ratingAverage: Math.round(stat.avgRating * 10) / 10,
+    await Hotel.updateRating(stat.hotel_id, {
+      ratingAverage: Math.round(stat.avg_rating * 10) / 10,
       reviewCount: stat.count
     });
   }
@@ -886,8 +873,6 @@ export async function runSeed() {
   console.log(`- Hotels: ${hotels.length}`);
   console.log(`- Bookings: ${createdBookings.length}`);
   console.log(`- Reviews: ${reviewsToInsert.length}`);
-
-  await mongoose.disconnect();
 }
 
 runSeed().catch((err) => {

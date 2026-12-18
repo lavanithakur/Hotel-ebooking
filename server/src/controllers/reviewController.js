@@ -4,26 +4,14 @@ import Review from '../models/Review.js';
 import { syncCompletedBookings } from '../utils/bookingUtils.js';
 
 async function recalculateHotelRating(hotelId) {
-  const stats = await Review.aggregate([
-    { $match: { hotel: hotelId } },
-    {
-      $group: {
-        _id: '$hotel',
-        avgRating: { $avg: '$rating' },
-        count: { $sum: 1 }
-      }
-    }
-  ]);
-
-  if (stats.length > 0) {
-    await Hotel.findByIdAndUpdate(hotelId, {
-      ratingAverage: Math.round(stats[0].avgRating * 10) / 10,
-      reviewCount: stats[0].count
-    });
-    return {
-      ratingAverage: Math.round(stats[0].avgRating * 10) / 10,
-      reviewCount: stats[0].count
+  const stats = await Review.getStatsForHotel(hotelId);
+  if (stats && stats.count > 0) {
+    const summary = {
+      ratingAverage: Math.round(stats.avg_rating * 10) / 10,
+      reviewCount: stats.count
     };
+    await Hotel.updateRating(hotelId, summary);
+    return summary;
   }
 
   return { ratingAverage: 0, reviewCount: 0 };
@@ -49,9 +37,9 @@ export async function createReview(req, res, next) {
 
     if (bookingId) {
       await syncCompletedBookings({ _id: bookingId, user: req.user._id });
-      const booking = await Booking.findOne({
-        _id: bookingId,
-        user: req.user._id
+      const booking = await Booking.findOneByUser({
+        id: bookingId,
+        userId: req.user._id
       });
 
       if (!booking) {
@@ -67,47 +55,38 @@ export async function createReview(req, res, next) {
       targetHotelId = booking.hotel;
       verifiedBooking = booking;
     } else {
-      const hotelExists = await Hotel.exists({ _id: targetHotelId });
+      const hotelExists = await Hotel.exists(targetHotelId);
       if (!hotelExists) {
         return res.status(404).json({ message: 'Hotel property not found' });
       }
 
       await syncCompletedBookings({ hotel: targetHotelId, user: req.user._id });
-      verifiedBooking = await Booking.findOne({
-        hotel: targetHotelId,
-        user: req.user._id,
+      verifiedBooking = await Booking.findOneByUser({
+        hotelId: targetHotelId,
+        userId: req.user._id,
         status: 'completed'
       });
     }
 
-    const existingForHotel = await Review.findOne({
-      hotel: targetHotelId,
-      user: req.user._id
-    });
-
+    const existingForHotel = await Review.findOneByHotelAndUser(targetHotelId, req.user._id);
     if (existingForHotel) {
       return res
         .status(409)
         .json({ message: 'You have already submitted a rating for this property' });
     }
 
-    const reviewPayload = {
+    const review = await Review.create({
       hotel: targetHotelId,
       user: req.user._id,
+      booking: verifiedBooking ? verifiedBooking._id : null,
       verifiedStay: Boolean(verifiedBooking),
       rating: numericRating,
       title: String(title).trim(),
       comment: String(comment).trim()
-    };
-
-    if (verifiedBooking) {
-      reviewPayload.booking = verifiedBooking._id;
-    }
-
-    const review = await Review.create(reviewPayload);
+    });
 
     const ratingSummary = await recalculateHotelRating(review.hotel);
-    const populated = await Review.findById(review._id).populate('user', 'name').lean();
+    const populated = await Review.findByIdPopulated(review._id);
 
     return res.status(201).json({ review: populated, ratingSummary });
   } catch (error) {
@@ -117,10 +96,7 @@ export async function createReview(req, res, next) {
 
 export async function getHotelReviews(req, res, next) {
   try {
-    const reviews = await Review.find({ hotel: req.params.hotelId })
-      .populate('user', 'name')
-      .sort({ createdAt: -1 })
-      .lean();
+    const reviews = await Review.findByHotelPopulated(req.params.hotelId);
     return res.json({ reviews });
   } catch (error) {
     next(error);

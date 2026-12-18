@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import Booking from '../models/Booking.js';
+import { getSql } from '../config/db.js';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const roomLocks = new Map();
@@ -69,6 +69,19 @@ export function calculateBookingPricing(roomType, hotel, nights) {
   };
 }
 
+export async function getOverlappingBookingsByHotelRoom(checkIn, checkOut) {
+  const sql = getSql();
+  const rows = await sql`
+    SELECT hotel_id, room_type_id, COUNT(*)::int AS count
+    FROM bookings
+    WHERE status <> 'cancelled'
+      AND check_in < ${checkOut.toISOString()}
+      AND check_out > ${checkIn.toISOString()}
+    GROUP BY hotel_id, room_type_id
+  `;
+  return new Map(rows.map((row) => [`${row.hotel_id}:${row.room_type_id}`, row.count]));
+}
+
 export async function getOverlappingBookingCount({
   hotelId,
   roomTypeId,
@@ -76,39 +89,56 @@ export async function getOverlappingBookingCount({
   checkOut,
   excludeBookingId = null
 }) {
-  const query = {
-    hotel: hotelId,
-    roomTypeId,
-    status: { $ne: 'cancelled' },
-    checkIn: { $lt: checkOut },
-    checkOut: { $gt: checkIn }
-  };
-
+  const sql = getSql();
+  const params = [
+    String(hotelId),
+    String(roomTypeId),
+    checkOut.toISOString(),
+    checkIn.toISOString()
+  ];
+  let excludeClause = '';
   if (excludeBookingId) {
-    query._id = { $ne: excludeBookingId };
+    params.push(String(excludeBookingId));
+    excludeClause = `AND id <> $${params.length}`;
   }
 
-  return Booking.countDocuments(query);
+  const rows = await sql.query(
+    `SELECT COUNT(*)::int AS count
+     FROM bookings
+     WHERE hotel_id = $1
+       AND room_type_id = $2
+       AND status <> 'cancelled'
+       AND check_in < $3
+       AND check_out > $4
+       ${excludeClause}`,
+    params
+  );
+
+  return rows[0]?.count || 0;
 }
 
 export async function getAvailabilityMapForHotel(hotel, checkIn, checkOut, excludeBookingId = null) {
-  const matchQuery = {
-    hotel: hotel._id,
-    status: { $ne: 'cancelled' },
-    checkIn: { $lt: checkOut },
-    checkOut: { $gt: checkIn }
-  };
-
+  const sql = getSql();
+  const params = [String(hotel._id), checkOut.toISOString(), checkIn.toISOString()];
+  let excludeClause = '';
   if (excludeBookingId) {
-    matchQuery._id = { $ne: excludeBookingId };
+    params.push(String(excludeBookingId));
+    excludeClause = `AND id <> $${params.length}`;
   }
 
-  const grouped = await Booking.aggregate([
-    { $match: matchQuery },
-    { $group: { _id: '$roomTypeId', bookedCount: { $sum: 1 } } }
-  ]);
+  const rows = await sql.query(
+    `SELECT room_type_id, COUNT(*)::int AS booked_count
+     FROM bookings
+     WHERE hotel_id = $1
+       AND status <> 'cancelled'
+       AND check_in < $2
+       AND check_out > $3
+       ${excludeClause}
+     GROUP BY room_type_id`,
+    params
+  );
 
-  const bookedByRoom = new Map(grouped.map((item) => [String(item._id), item.bookedCount]));
+  const bookedByRoom = new Map(rows.map((item) => [String(item.room_type_id), item.booked_count]));
   const availability = {};
 
   for (const room of hotel.roomTypes) {
@@ -140,16 +170,27 @@ export async function withRoomLock(lockKey, task) {
 }
 
 export async function syncCompletedBookings(filter = {}) {
+  const sql = getSql();
   const todayUtc = getTodayUtc();
-  await Booking.updateMany(
-    {
-      ...filter,
-      status: 'confirmed',
-      checkOut: { $lte: todayUtc }
-    },
-    {
-      $set: { status: 'completed' }
-    }
+  const params = [todayUtc.toISOString()];
+  const conditions = [`status = 'confirmed'`, `check_out <= $1`];
+
+  if (filter._id) {
+    params.push(String(filter._id));
+    conditions.push(`id = $${params.length}`);
+  }
+  if (filter.user) {
+    params.push(String(filter.user));
+    conditions.push(`user_id = $${params.length}`);
+  }
+  if (filter.hotel) {
+    params.push(String(filter.hotel));
+    conditions.push(`hotel_id = $${params.length}`);
+  }
+
+  await sql.query(
+    `UPDATE bookings SET status = 'completed', updated_at = NOW() WHERE ${conditions.join(' AND ')}`,
+    params
   );
 }
 

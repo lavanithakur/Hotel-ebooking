@@ -6,18 +6,12 @@ export function errorHandler(err, req, res, _next) {
   let statusCode = err.statusCode || 500;
   let message = err.message || 'Internal server error';
 
-  if (err.name === 'ValidationError') {
-    statusCode = 400;
-    message = Object.values(err.errors)
-      .map((item) => item.message)
-      .join(', ');
-  } else if (err.name === 'CastError') {
-    statusCode = 400;
-    message = `Invalid identifier for ${err.path}`;
-  } else if (err.code === 11000) {
+  if (err.code === '23505') {
     statusCode = 409;
-    const field = Object.keys(err.keyValue || {})[0] || 'record';
-    message = `Duplicate value for ${field}`;
+    message = 'A duplicate record already exists';
+  } else if (err.code === '22P02') {
+    statusCode = 400;
+    message = 'Invalid input format';
   }
 
   if (statusCode >= 500) {

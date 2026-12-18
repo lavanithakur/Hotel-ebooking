@@ -1,10 +1,10 @@
 import Hotel, { ALLOWED_FACILITIES } from '../models/Hotel.js';
-import Booking from '../models/Booking.js';
 import Review from '../models/Review.js';
 import {
   calculateBookingPricing,
   calculateNights,
   getAvailabilityMapForHotel,
+  getOverlappingBookingsByHotelRoom,
   parseUtcDate
 } from '../utils/bookingUtils.js';
 
@@ -47,41 +47,6 @@ export async function listHotels(req, res, next) {
       sort
     } = req.query;
 
-    const filter = {};
-
-    if (city && String(city).trim()) {
-      const escaped = String(city).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.$or = [
-        { city: { $regex: escaped, $options: 'i' } },
-        { state: { $regex: escaped, $options: 'i' } },
-        { name: { $regex: escaped, $options: 'i' } },
-        { address: { $regex: escaped, $options: 'i' } }
-      ];
-    }
-
-    if (areaTier && ['Affordable', 'Mid-Range', 'Posh'].includes(String(areaTier))) {
-      filter.areaTier = String(areaTier);
-    }
-
-    if (facilities) {
-      const requested = String(facilities)
-        .split(',')
-        .map((item) => item.trim())
-        .filter((item) => ALLOWED_FACILITIES.includes(item));
-      if (requested.length > 0) {
-        filter.facilities = { $all: requested };
-      }
-    }
-
-    if (activeOffers === 'true') {
-      filter['offer.active'] = true;
-      filter['offer.discountPercent'] = { $gt: 0 };
-    }
-
-    if (minRating !== undefined && minRating !== '' && !Number.isNaN(Number(minRating))) {
-      filter.ratingAverage = { $gte: Number(minRating) };
-    }
-
     const userLat = lat !== undefined && lat !== '' ? Number(lat) : null;
     const userLng = lng !== undefined && lng !== '' ? Number(lng) : null;
     const hasCoords =
@@ -89,7 +54,6 @@ export async function listHotels(req, res, next) {
       userLng !== null &&
       !Number.isNaN(userLat) &&
       !Number.isNaN(userLng);
-    // Strict local radius when searching near user location (defaults to 10 km, capped at 50 km)
     const maxRadius = hasCoords
       ? radiusKm !== undefined && radiusKm !== '' && !Number.isNaN(Number(radiusKm))
         ? Math.min(50, Math.max(1, Number(radiusKm)))
@@ -112,50 +76,20 @@ export async function listHotels(req, res, next) {
       checkInDate && checkOutDate && calculateNights(checkInDate, checkOutDate) >= 1;
     const requestedNights = hasDateWindow ? calculateNights(checkInDate, checkOutDate) : null;
 
-    const hotels = await Hotel.find(filter).lean();
+    const hotels = await Hotel.findFiltered({
+      city,
+      areaTier,
+      facilities,
+      activeOffers,
+      minRating
+    });
 
-    let bookingCountsByHotelRoom = new Map();
-    if (hasDateWindow) {
-      const overlapping = await Booking.aggregate([
-        {
-          $match: {
-            status: { $ne: 'cancelled' },
-            checkIn: { $lt: checkOutDate },
-            checkOut: { $gt: checkInDate }
-          }
-        },
-        {
-          $group: {
-            _id: { hotel: '$hotel', roomTypeId: '$roomTypeId' },
-            count: { $sum: 1 }
-          }
-        }
-      ]);
-
-      bookingCountsByHotelRoom = new Map(
-        overlapping.map((item) => [`${item._id.hotel}:${item._id.roomTypeId}`, item.count])
-      );
-    }
+    const bookingCountsByHotelRoom = hasDateWindow
+      ? await getOverlappingBookingsByHotelRoom(checkInDate, checkOutDate)
+      : new Map();
 
     const hotelIds = hotels.map((h) => h._id);
-    const latestReviews = await Review.find({ hotel: { $in: hotelIds } })
-      .populate('user', 'name')
-      .sort({ createdAt: -1 })
-      .lean();
-
-    const latestReviewByHotel = new Map();
-    for (const rev of latestReviews) {
-      const key = String(rev.hotel);
-      if (!latestReviewByHotel.has(key)) {
-        latestReviewByHotel.set(key, {
-          rating: rev.rating,
-          title: rev.title,
-          comment: rev.comment,
-          userName: rev.user?.name || 'Guest',
-          verifiedStay: Boolean(rev.verifiedStay)
-        });
-      }
-    }
+    const latestReviewByHotel = await Review.findLatestByHotelIds(hotelIds);
 
     const enriched = [];
 
@@ -242,13 +176,13 @@ export async function listHotels(req, res, next) {
       );
     }
 
-    const cities = await Hotel.distinct('city');
+    const cities = await Hotel.distinctCities();
 
     return res.json({
       hotels: enriched,
       meta: {
         total: enriched.length,
-        cities: cities.sort(),
+        cities,
         facilities: ALLOWED_FACILITIES,
         locationApplied: hasCoords
       }
@@ -260,7 +194,7 @@ export async function listHotels(req, res, next) {
 
 export async function getHotelById(req, res, next) {
   try {
-    const hotel = await Hotel.findById(req.params.id).lean();
+    const hotel = await Hotel.findById(req.params.id);
     if (!hotel) {
       return res.status(404).json({ message: 'Hotel property not found' });
     }
@@ -296,10 +230,7 @@ export async function getHotelById(req, res, next) {
       };
     });
 
-    const reviews = await Review.find({ hotel: hotel._id })
-      .populate('user', 'name')
-      .sort({ createdAt: -1 })
-      .lean();
+    const reviews = await Review.findByHotelPopulated(hotel._id);
 
     return res.json({
       hotel: {

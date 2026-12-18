@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken';
-import User from '../models/User.js';
+import User, { comparePassword } from '../models/User.js';
 
 function signToken(userId) {
   return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
@@ -31,7 +31,7 @@ export async function register(req, res, next) {
     }
 
     const normalizedEmail = String(email).toLowerCase().trim();
-    const existing = await User.findOne({ email: normalizedEmail });
+    const existing = await User.findByEmail(normalizedEmail);
     if (existing) {
       return res.status(409).json({ message: 'An account with this email already exists' });
     }
@@ -61,9 +61,9 @@ export async function login(req, res, next) {
     }
 
     const normalizedEmail = String(email).toLowerCase().trim();
-    const user = await User.findOne({ email: normalizedEmail }).select('+password');
+    const user = await User.findByEmail(normalizedEmail, { includePassword: true });
 
-    if (!user || !(await user.comparePassword(password))) {
+    if (!user || !(await comparePassword(password, user.passwordHash))) {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 

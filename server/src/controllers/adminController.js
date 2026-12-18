@@ -121,24 +121,16 @@ export async function getAdminOverview(req, res, next) {
       cancelledBookingsCount,
       revenueAggregation
     ] = await Promise.all([
-      Hotel.countDocuments(),
-      Booking.countDocuments({ status: 'confirmed' }),
-      Booking.countDocuments({ status: 'completed' }),
-      Booking.countDocuments({ status: 'cancelled' }),
-      Booking.aggregate([
-        {
-          $group: {
-            _id: '$status',
-            totalRevenue: { $sum: '$pricing.totalPrice' },
-            count: { $sum: 1 }
-          }
-        }
-      ])
+      Hotel.count(),
+      Booking.countByFilter({ status: 'confirmed' }),
+      Booking.countByFilter({ status: 'completed' }),
+      Booking.countByFilter({ status: 'cancelled' }),
+      Booking.getRevenueByStatus()
     ]);
 
-    const byStatus = new Map(revenueAggregation.map((item) => [item._id, item]));
-    const confirmedRevenue = byStatus.get('confirmed')?.totalRevenue || 0;
-    const completedRevenue = byStatus.get('completed')?.totalRevenue || 0;
+    const byStatus = new Map(revenueAggregation.map((item) => [item.status, item]));
+    const confirmedRevenue = byStatus.get('confirmed')?.total_revenue || 0;
+    const completedRevenue = byStatus.get('completed')?.total_revenue || 0;
 
     return res.json({
       metrics: {
@@ -159,7 +151,7 @@ export async function getAdminOverview(req, res, next) {
 
 export async function listAdminHotels(req, res, next) {
   try {
-    const hotels = await Hotel.find().sort({ createdAt: -1 }).lean();
+    const hotels = await Hotel.findAllSorted();
     return res.json({ hotels });
   } catch (error) {
     next(error);
@@ -179,14 +171,11 @@ export async function createHotel(req, res, next) {
 export async function updateHotel(req, res, next) {
   try {
     const payload = sanitizeHotelPayload(req.body);
-    const hotel = await Hotel.findById(req.params.id);
+    const hotel = await Hotel.updateById(req.params.id, payload);
 
     if (!hotel) {
       return res.status(404).json({ message: 'Hotel property not found' });
     }
-
-    hotel.set(payload);
-    await hotel.save();
 
     return res.json({ hotel });
   } catch (error) {
@@ -196,13 +185,13 @@ export async function updateHotel(req, res, next) {
 
 export async function deleteHotel(req, res, next) {
   try {
-    const hotel = await Hotel.findById(req.params.id);
-    if (!hotel) {
+    const exists = await Hotel.exists(req.params.id);
+    if (!exists) {
       return res.status(404).json({ message: 'Hotel property not found' });
     }
 
-    const activeBookings = await Booking.countDocuments({
-      hotel: hotel._id,
+    const activeBookings = await Booking.countByFilter({
+      hotelId: req.params.id,
       status: 'confirmed'
     });
 
@@ -212,7 +201,7 @@ export async function deleteHotel(req, res, next) {
       });
     }
 
-    await hotel.deleteOne();
+    await Hotel.deleteById(req.params.id);
     return res.json({ message: 'Property deleted successfully' });
   } catch (error) {
     next(error);
@@ -222,19 +211,7 @@ export async function deleteHotel(req, res, next) {
 export async function listAdminBookings(req, res, next) {
   try {
     await syncCompletedBookings();
-
-    const { status } = req.query;
-    const filter = {};
-    if (status && ['confirmed', 'completed', 'cancelled'].includes(status)) {
-      filter.status = status;
-    }
-
-    const bookings = await Booking.find(filter)
-      .populate('user', 'name email')
-      .populate('hotel', 'name city')
-      .sort({ createdAt: -1 })
-      .lean();
-
+    const bookings = await Booking.findAdminList({ status: req.query.status });
     return res.json({ bookings });
   } catch (error) {
     next(error);
@@ -248,20 +225,15 @@ export async function updateAdminBookingStatus(req, res, next) {
       return res.status(400).json({ message: 'Invalid booking status' });
     }
 
-    const booking = await Booking.findById(req.params.id);
-    if (!booking) {
+    const existing = await Booking.findById(req.params.id);
+    if (!existing) {
       return res.status(404).json({ message: 'Booking not found' });
     }
 
-    booking.status = status;
-    booking.cancelledAt = status === 'cancelled' ? new Date() : null;
-    await booking.save();
+    const cancelledAt = status === 'cancelled' ? new Date() : null;
+    await Booking.updateStatus(existing._id, status, cancelledAt);
 
-    const populated = await Booking.findById(booking._id)
-      .populate('user', 'name email')
-      .populate('hotel', 'name city')
-      .lean();
-
+    const populated = await Booking.findByIdPopulatedForAdmin(existing._id);
     return res.json({ booking: populated });
   } catch (error) {
     next(error);
