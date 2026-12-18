@@ -47,16 +47,38 @@ app.use((req, res, next) => {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const uploadsDir = path.resolve(__dirname, '../uploads');
+const uploadsDir = process.env.VERCEL
+  ? '/tmp/uploads'
+  : path.resolve(__dirname, '../uploads');
 const clientDistDir = path.resolve(__dirname, '../../client/dist');
 
-fs.mkdirSync(uploadsDir, { recursive: true });
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
 
 app.use(express.json({ limit: '12mb' }));
 app.use('/uploads', express.static(uploadsDir));
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'stayease-api' });
+});
+
+let indexesSynced = false;
+async function ensureDatabaseReady() {
+  await connectDB();
+  if (!indexesSynced) {
+    await Review.syncIndexes();
+    indexesSynced = true;
+  }
+}
+
+app.use('/api', async (_req, _res, next) => {
+  try {
+    await ensureDatabaseReady();
+    next();
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.use('/api/auth', authRoutes);
@@ -80,14 +102,17 @@ app.use(errorHandler);
 
 const PORT = Number(process.env.PORT || 5000);
 
-connectDB()
-  .then(async () => {
-    await Review.syncIndexes();
-    app.listen(PORT, () => {
-      console.log(`StayEase API listening on http://localhost:${PORT}`);
+if (!process.env.VERCEL) {
+  ensureDatabaseReady()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`StayEase API listening on http://localhost:${PORT}`);
+      });
+    })
+    .catch((error) => {
+      console.error('Failed to start server:', error);
+      process.exit(1);
     });
-  })
-  .catch((error) => {
-    console.error('Failed to start server:', error);
-    process.exit(1);
-  });
+}
+
+export default app;

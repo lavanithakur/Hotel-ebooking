@@ -14,16 +14,30 @@ const ARCHITECTURAL_FALLBACK_SVG =
     </svg>`
   );
 
+const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+const API_ORIGIN = /^https?:\/\//i.test(API_BASE_URL)
+  ? new URL(API_BASE_URL).origin
+  : '';
+
+function resolveImageSrc(src) {
+  if (!src) return '';
+  if (src.startsWith('/uploads/') && API_ORIGIN) {
+    return `${API_ORIGIN}${src}`;
+  }
+  return src;
+}
+
 export default function HotelImage({ src, alt, className = '', style }) {
   const [failed, setFailed] = useState(false);
+  const resolvedSrc = resolveImageSrc(src);
 
   useEffect(() => {
     setFailed(false);
-  }, [src]);
+  }, [resolvedSrc]);
 
   return (
     <img
-      src={failed || !src ? ARCHITECTURAL_FALLBACK_SVG : src}
+      src={failed || !resolvedSrc ? ARCHITECTURAL_FALLBACK_SVG : resolvedSrc}
       alt={alt}
       className={className}
       style={style}

@@ -8,7 +8,9 @@ import { syncCompletedBookings } from '../utils/bookingUtils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const uploadsDir = path.resolve(__dirname, '../../uploads');
+const uploadsDir = process.env.VERCEL
+  ? '/tmp/uploads'
+  : path.resolve(__dirname, '../../uploads');
 
 const MIME_TO_EXT = {
   'image/jpeg': 'jpg',
@@ -47,7 +49,7 @@ export async function uploadImage(req, res, next) {
     const filename = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
     await fs.promises.writeFile(path.join(uploadsDir, filename), buffer);
 
-    const url = `${req.protocol}://${req.get('host')}/uploads/${filename}`;
+    const url = `/uploads/${filename}`;
     return res.status(201).json({ url, filename });
   } catch (error) {
     next(error);
