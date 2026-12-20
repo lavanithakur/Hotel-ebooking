@@ -26,7 +26,7 @@ export default function PrivacyPolicyPage() {
         <h2>3. Authentication and Data Security</h2>
         <p>
           Account passwords are never stored in plain text. All passwords are hashed using bcrypt
-          prior to storage in MongoDB, and active sessions are verified via signed JSON Web Tokens
+          prior to storage in PostgreSQL, and active sessions are verified via signed JSON Web Tokens
           (JWT). Administrative endpoints enforce role-based access control on the server.
         </p>
 

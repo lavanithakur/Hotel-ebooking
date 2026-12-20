@@ -29,7 +29,7 @@ function parseJsonField(value, fallback) {
   return value;
 }
 
-export function serializeHotelRow(row) {
+function serializeHotelRow(row) {
   if (!row) return null;
   const coordinates = parseJsonField(row.coordinates, { lat: 19.076, lng: 72.8777 });
   const facilities = parseJsonField(row.facilities, []);

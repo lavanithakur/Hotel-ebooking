@@ -28,7 +28,7 @@ export function getSql(explicitUri) {
   return cachedSql;
 }
 
-export async function ensureSchema(explicitUri) {
+async function ensureSchema(explicitUri) {
   const sql = getSql(explicitUri);
   if (!schemaPromise) {
     schemaPromise = (async () => {

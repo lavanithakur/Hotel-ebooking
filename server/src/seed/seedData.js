@@ -1,5 +1,15 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { connectDB } from '../config/db.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) {
+  dotenv.config({ path: path.resolve(__dirname, '../../../.env.local') });
+}
 import User from '../models/User.js';
 import Hotel from '../models/Hotel.js';
 import Booking from '../models/Booking.js';
@@ -562,7 +572,7 @@ const HOTELS_SEED = [
   }
 ];
 
-export async function runSeed() {
+async function runSeed() {
   await connectDB();
 
   await Review.deleteAll();

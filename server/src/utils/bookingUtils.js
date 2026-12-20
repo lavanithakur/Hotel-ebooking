@@ -4,7 +4,7 @@ import { getSql } from '../config/db.js';
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const roomLocks = new Map();
 
-export function roundCurrency(value) {
+function roundCurrency(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 }
 

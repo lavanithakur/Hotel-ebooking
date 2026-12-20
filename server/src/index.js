@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -12,12 +12,20 @@ import reviewRoutes from './routes/reviewRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+dotenv.config({ path: path.resolve(__dirname, '../.env') });
+if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) {
+  dotenv.config({ path: path.resolve(__dirname, '../../.env.local') });
+}
+
 const app = express();
 app.set('trust proxy', 1);
 
 const allowedOrigins = (
   process.env.CLIENT_ORIGIN ||
-  'http://localhost:5173,http://localhost:5000,https://dispersal-denture-quill.ngrok-free.dev'
+  'http://localhost:5173,http://localhost:5000'
 )
   .split(',')
   .map((item) => item.trim())
@@ -44,8 +52,6 @@ app.use((req, res, next) => {
   return corsMiddleware(req, res, next);
 });
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 const uploadsDir = process.env.VERCEL
   ? '/tmp/uploads'
   : path.resolve(__dirname, '../uploads');
